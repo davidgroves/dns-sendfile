@@ -60,7 +60,6 @@ This code is Alpha Quality. It has features that are KNOWN NOT TO WORK RELIABLY.
 ```text
 --transport T    udp, tcp, dot, doh, or doq (default: udp)
 --dns-server A   DNS server hostname or IP (for doh: URL when transport is doh)
---doh-url URL   DoH URL (e.g. https://host/dns-query); used when transport is doh
 --domain DOMAIN domain to append to queries (e.g. exfil.example.com)
 --file PATH     file to send
 --fileid ID     optional transfer ID; default: random 16-char alphanumeric
@@ -75,7 +74,7 @@ This code is Alpha Quality. It has features that are KNOWN NOT TO WORK RELIABLY.
 --loglevel      data|debug|info|warn|critical (default: info)
 ```
 
-- Transport: **udp** (default) or **tcp** use plain DNS; **dot** (DNS over TLS, port 853), **doh** (DNS over HTTPS, use `--doh-url` or `--dns-server` as URL), **doq** (DNS over QUIC, port 8853). When transport is udp and `--dns-server` is omitted, the system resolver API is used. For dot/doq use `--insecure` to skip certificate verification (testing only).
+- Transport: **udp** (default) or **tcp** use plain DNS; **dot** (DNS over TLS, port 853), **doh** (DNS over HTTPS, use `--dns-server` passing a URL), **doq** (DNS over QUIC, port 8853). When transport is udp and `--dns-server` is omitted, the system resolver API is used. For dot/doq use `--insecure` to skip certificate verification (testing only).
 - Delay: random delay between each packet in [min-delay, max-delay] ms.
 
 ## Protocol (wire)
