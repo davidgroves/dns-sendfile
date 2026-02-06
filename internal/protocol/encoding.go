@@ -41,9 +41,9 @@ func EncodeToLabels(data []byte, numLabels int) []string {
 		out = append(out, EncodeLabel(data[:n]))
 		data = data[n:]
 	}
-	// Pad to numLabels if needed
+	// Pad to numLabels if needed. Never use empty labels (DNS uses length 0 = end of name).
 	for len(out) < numLabels {
-		out = append(out, EncodeLabel(nil))
+		out = append(out, EncodeLabel([]byte{0}))
 	}
 	return out
 }

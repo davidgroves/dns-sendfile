@@ -166,7 +166,7 @@ func main() {
 	minDelay := flag.Int("min-delay", 0, "client: min inter-packet delay (ms)")
 	maxDelay := flag.Int("max-delay", 100, "client: max inter-packet delay (ms)")
 	redundancy := flag.Int("redundancy", 2, "client: FEC parity chunks (K)")
-	labels := flag.Int("labels", 1, "client: Base32 payload labels per query")
+	labels := flag.Int("labels", 1, "client: Base32 payload labels per query (1-3)")
 
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Run '%s -h' for usage.\n", filepath.Base(os.Args[0]))
@@ -271,6 +271,10 @@ func main() {
 	// Client mode
 	if *domain == "" || *file == "" {
 		fmt.Fprintf(os.Stderr, "client requires: --domain, --file\n")
+		os.Exit(1)
+	}
+	if *labels < 1 || *labels > 3 {
+		fmt.Fprintf(os.Stderr, "client: --labels must be 1, 2, or 3\n")
 		os.Exit(1)
 	}
 	trKind := client.TransportKind(*transport)

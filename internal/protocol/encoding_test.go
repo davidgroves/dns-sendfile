@@ -70,13 +70,14 @@ func TestEncodeToLabels_DecodeFromLabels_Roundtrip(t *testing.T) {
 		name      string
 		data      []byte
 		numLabels int
+		want      []byte // decoded output (may include padding bytes when numLabels > data chunks)
 	}{
-		{"empty one label", []byte{}, 1},
-		{"short one label", []byte("hi"), 1},
-		{"exact one label", bytes.Repeat([]byte{0x41}, BytesPerLabel), 1},
-		{"two labels", bytes.Repeat([]byte{0x41}, BytesPerLabel*2), 2},
-		{"two labels with pad", []byte("hello"), 3},
-		{"many labels", bytes.Repeat([]byte{0x41}, BytesPerLabel*5), 5},
+		{"empty one label", []byte{}, 1, []byte{0}}, // padded with one zero-byte label
+		{"short one label", []byte("hi"), 1, []byte("hi")},
+		{"exact one label", bytes.Repeat([]byte{0x41}, BytesPerLabel), 1, bytes.Repeat([]byte{0x41}, BytesPerLabel)},
+		{"two labels", bytes.Repeat([]byte{0x41}, BytesPerLabel*2), 2, bytes.Repeat([]byte{0x41}, BytesPerLabel*2)},
+		{"two labels with pad", []byte("hello"), 3, append([]byte("hello"), 0, 0)}, // 1 data + 2 padding labels
+		{"many labels", bytes.Repeat([]byte{0x41}, BytesPerLabel*5), 5, bytes.Repeat([]byte{0x41}, BytesPerLabel*5)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -88,15 +89,15 @@ func TestEncodeToLabels_DecodeFromLabels_Roundtrip(t *testing.T) {
 			if err != nil {
 				t.Fatalf("DecodeFromLabels: %v", err)
 			}
-			if !bytes.Equal(decoded, tt.data) {
-				t.Errorf("DecodeFromLabels(...) = %q, want %q", decoded, tt.data)
+			if !bytes.Equal(decoded, tt.want) {
+				t.Errorf("DecodeFromLabels(...) = %q, want %q", decoded, tt.want)
 			}
 		})
 	}
 }
 
 func TestEncodeToLabels_Padding(t *testing.T) {
-	// Data fits in 1 label; numLabels=3 => two empty labels at end
+	// Data fits in 1 label; numLabels=3 => two padding labels (each decodes to one zero byte)
 	data := []byte("x")
 	labels := EncodeToLabels(data, 3)
 	if len(labels) != 3 {
@@ -106,8 +107,9 @@ func TestEncodeToLabels_Padding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeFromLabels: %v", err)
 	}
-	if !bytes.Equal(decoded, data) {
-		t.Errorf("decoded = %q, want %q", decoded, data)
+	want := []byte("x\x00\x00")
+	if !bytes.Equal(decoded, want) {
+		t.Errorf("decoded = %q, want %q", decoded, want)
 	}
 }
 
