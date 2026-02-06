@@ -187,7 +187,7 @@ time=2026-02-06T16:57:31.437Z level=INFO msg="ACME HTTP-01 challenge accepted fo
 time=2026-02-06T16:57:35.232Z level=INFO msg="Certificate written to tls.crt and tls.key"
 ```
 
-Certs need renewal manually at present. Do this again.
+Certs need renewal manually at present. Do this again when you need to renew.
 
 6. Run in DoU only mode, with a running webserver.
 
