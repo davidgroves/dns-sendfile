@@ -21,10 +21,13 @@ DNS exfiltration tool: send files over DNS queries (client) and receive them on 
 --doq-port N     DoQ listen port (default: 8853)
 --tls-cert FILE  TLS certificate file (for DoT/DoH/DoQ)
 --tls-key FILE   TLS key file (for DoT/DoH/DoQ)
+--server-ip IP   A or AAAA for zone apex (repeatable); makes the domain functional
+--server-ns NS  NS hostname for zone apex, same as parent (repeatable)
 --loglevel       data|debug|info|warn|critical (default: info)
 ```
 
-- Responds to A, AAAA, TXT, CNAME with random answers.
+- For the zone apex (the `--domain` name), the server returns **SOA**, and if configured **NS** and **A/AAAA** (via repeatable `--server-ip` and `--server-ns`). A nameserver should return the same NS records as its parent; set `--server-ns` to match your delegation.
+- Responds to A, AAAA, TXT, CNAME with random answers for all other names.
 - Overwrites existing files only if they are regular files (not directories or symlinks).
 - Rejects filenames containing `..` or path separators.
 
@@ -147,6 +150,85 @@ mkdir /tmp/out
 ```bash
 ./dns-sendfile --domain test.local --file /path/to/file
 ```
+
+## Full Setup Walkthrough.
+
+On a Linux server running arm64 hardware.
+
+1. Setup DNS as needed.
+
+In my case, I had exfil.fibrecat.org as a subdomain, pointed at my server. I had this in my fibrecat.org zonefile.
+
+```
+exil.fibrecat.org.  IN NS   mars.fibrecat.org.
+```
+
+2. Obtain the correct release binary from [github releases page](https://github.com/davidgroves/dns-sendfile/releases)
+
+3. Uncompress the binary
+
+```
+tar xvzf <filename>
+```
+
+4. Set the binary to allow it to bind to privileged ports
+
+```
+sudo setcap cap_net_bind_service=+ep ./dns-sendfile-linux-arm64 
+```
+
+5. Create the outdir for files to go to.
+
+```
+mkdir outdir
+```
+
+6. Get a TLS cert 
+
+Note, you need to run this on port 80, if you have a currently running webserver on this system, turn it off.
+
+```
+$ ./dns-sendfile-linux-arm64 -obtain-cert --acme-domain dns-sendfile.fibrecat.org --tls-cert tls.crt --tls-key tls.key
+time=2026-02-06T16:57:30.958Z level=INFO msg="ACME order created for [dns-sendfile.fibrecat.org]"
+time=2026-02-06T16:57:30.959Z level=INFO msg="ACME HTTP-01 server listening on port 80"
+time=2026-02-06T16:57:31.437Z level=INFO msg="ACME HTTP-01 challenge accepted for dns-sendfile.fibrecat.org"
+time=2026-02-06T16:57:35.232Z level=INFO msg="Certificate written to tls.crt and tls.key"
+```
+
+6. Run in DoU only mode, with a running webserver.
+
+```
+./dns-sendfile-linux-arm64 --server --domain exfil.fibrecat.org --outdir outdir --webport 12345 --tls-cert tls.crt --tls-key tls.key --loglevel debug
+```
+
+7. Run a client, and send a test file.
+
+```
+cat > testfile.txt <<EOF
+This is a test file.
+We will send this over DNS in a second.
+Lets just make it a bit longer.
+So we know it will take multiple packets in order to send.
+Now, lets do it.
+EOF
+
+$ ./dns-sendfile --domain exfil.fibrecat.org --file testfile.txt --fileid testfile --transport udp --loglevel debug
+time=2026-02-06T17:14:51.387Z level=INFO msg="using system resolver"
+time=2026-02-06T17:14:51.388Z level=INFO msg="file transfer fileid=testfile file=testfile.txt"
+time=2026-02-06T17:14:51.788Z level=DEBUG msg="sent shard seqno=1"
+time=2026-02-06T17:14:52.046Z level=DEBUG msg="sent shard seqno=2"
+time=2026-02-06T17:14:52.353Z level=DEBUG msg="sent shard seqno=3"
+time=2026-02-06T17:14:52.572Z level=DEBUG msg="sent shard seqno=4"
+time=2026-02-06T17:14:52.931Z level=DEBUG msg="sent shard seqno=5"
+time=2026-02-06T17:14:53.351Z level=DEBUG msg="sent shard seqno=6"
+time=2026-02-06T17:14:53.400Z level=DEBUG msg="sent shard seqno=7"
+time=2026-02-06T17:14:53.611Z level=INFO msg="transfer complete fileid=testfile size=169"
+```
+
+8. Test by visiting the built in test webserver, in my case at [https://dns-sendfile.fibrecat.org:12345]
+
+
+
 
 ## License
 

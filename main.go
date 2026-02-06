@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,12 +66,38 @@ func (b *bindAddrs) Set(s string) error {
 	return nil
 }
 
+// serverIPs collects repeated -server-ip values (IPv4 or IPv6) for the zone apex.
+type serverIPs []net.IP
+
+func (s *serverIPs) String() string { return "" }
+func (s *serverIPs) Set(str string) error {
+	ip := net.ParseIP(str)
+	if ip == nil {
+		return fmt.Errorf("invalid IP: %s", str)
+	}
+	*s = append(*s, ip)
+	return nil
+}
+
+// serverNSList collects repeated -server-ns values (NS hostnames for zone apex).
+type serverNSList []string
+
+func (s *serverNSList) String() string { return "" }
+func (s *serverNSList) Set(str string) error {
+	*s = append(*s, str)
+	return nil
+}
+
 func main() {
 	serverMode := flag.Bool("server", false, "run as DNS server (receive files)")
 	outdir := flag.String("outdir", ".", "server: directory to write received files")
 	port := flag.Int("port", 53, "server: port to listen on; client: DNS server port")
 	bindAddrsFlag := bindAddrs(nil)
 	flag.Var(&bindAddrsFlag, "bindaddr", "server: address to bind to (can be repeated); 0.0.0.0 or :: for all; default: all interfaces")
+	serverIPsFlag := serverIPs(nil)
+	flag.Var(&serverIPsFlag, "server-ip", "server: A or AAAA for zone apex (repeatable); makes the domain functional")
+	serverNSFlag := serverNSList(nil)
+	flag.Var(&serverNSFlag, "server-ns", "server: NS hostname for zone apex, same as parent (repeatable)")
 	serveDoT := flag.Bool("serve-dot", false, "server: also serve DNS over TLS on --dot-port")
 	serveDoH := flag.Bool("serve-doh", false, "server: also serve DNS over HTTPS on --doh-port")
 	serveDoQ := flag.Bool("serve-doq", false, "server: also serve DNS over QUIC on --doq-port")
@@ -166,6 +193,8 @@ func main() {
 			Port:      *port,
 			Domain:    *domain,
 			BindAddrs: []string(bindAddrsFlag),
+			ServerIPs: []net.IP(serverIPsFlag),
+			ServerNS:  []string(serverNSFlag),
 			ServeDoT:  *serveDoT,
 			DotPort:   *dotPort,
 			ServeDoH:  *serveDoH,

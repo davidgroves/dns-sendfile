@@ -15,6 +15,8 @@ type Config struct {
 	Port      int
 	Domain    string
 	BindAddrs []string
+	ServerIPs []net.IP // A/AAAA for zone apex (repeatable --server-ip)
+	ServerNS  []string // NS hostnames for zone apex, same as parent (repeatable --server-ns)
 	ServeDoT  bool
 	DotPort   int // default 853
 	ServeDoH  bool
@@ -44,7 +46,7 @@ func RunWithConfig(cfg Config) error {
 	port := cfg.Port
 	domain := cfg.Domain
 	bindAddrs := cfg.BindAddrs
-	handler := NewHandler(outdir, domain)
+	handler := NewHandler(outdir, domain, cfg.ServerIPs, cfg.ServerNS)
 	portStr := strconv.Itoa(port)
 
 	// Start optional encrypted transports in goroutines

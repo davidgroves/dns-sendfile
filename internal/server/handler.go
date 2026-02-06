@@ -11,18 +11,23 @@ import (
 
 // Handler implements dns.Handler and reassembles exfil streams
 type Handler struct {
-	outdir  string
-	domain  string // if set, only process queries whose name ends with this domain
-	reassem *Reassembler
+	outdir    string
+	domain    string   // zone apex; if set, only process queries whose name ends with this domain
+	serverIPs []net.IP // A/AAAA for zone apex (optional)
+	serverNS  []string // NS hostnames for zone apex (optional)
+	reassem   *Reassembler
 }
 
 // NewHandler returns a DNS handler that writes received files to outdir.
 // If domain is non-empty, only query names ending with that domain are reassembled.
-func NewHandler(outdir, domain string) *Handler {
+// serverIPs and serverNS are optional; when set, zone apex A/AAAA and NS return these instead of random data.
+func NewHandler(outdir, domain string, serverIPs []net.IP, serverNS []string) *Handler {
 	return &Handler{
-		outdir:  outdir,
-		domain:  strings.TrimSuffix(strings.ToLower(domain), "."),
-		reassem: NewReassembler(outdir),
+		outdir:    outdir,
+		domain:    strings.TrimSuffix(strings.ToLower(domain), "."),
+		serverIPs: serverIPs,
+		serverNS:  serverNS,
+		reassem:   NewReassembler(outdir),
 	}
 }
 
@@ -38,7 +43,17 @@ func (h *Handler) ServeDNS(w dns.ResponseWriter, r *dns.Msg) {
 	_ = w.WriteMsg(msg)
 }
 
+// SOA defaults for the zone (RFC 1035)
+const (
+	soaSerial  = 1
+	soaRefresh = 86400
+	soaRetry   = 7200
+	soaExpire  = 3600000
+	soaMinttl  = 60
+)
+
 // Handle processes one DNS query and returns response with random A/AAAA/TXT/CNAME
+// or, for the zone apex when configured, SOA, NS, and real A/AAAA.
 func (h *Handler) Handle(r *dns.Msg) *dns.Msg {
 	msg := new(dns.Msg)
 	msg.SetReply(r)
@@ -49,13 +64,70 @@ func (h *Handler) Handle(r *dns.Msg) *dns.Msg {
 		return msg
 	}
 	q := r.Question[0]
+	nameNorm := strings.TrimSuffix(strings.ToLower(q.Name), ".")
 	// If server domain is set, only reassemble queries whose name ends with that domain
 	if h.domain == "" {
 		h.reassem.ProcessQuery(q.Name, q.Qtype)
 	} else {
-		nameNorm := strings.TrimSuffix(strings.ToLower(q.Name), ".")
 		if nameNorm == h.domain || strings.HasSuffix(nameNorm, "."+h.domain) {
 			h.reassem.ProcessQuery(q.Name, q.Qtype)
+		}
+	}
+
+	// Zone apex: SOA, NS, A/AAAA from config when query name is the apex
+	if h.domain != "" && nameNorm == h.domain {
+		apexFQDN := dns.Fqdn(h.domain)
+		switch q.Qtype {
+		case dns.TypeSOA:
+			msg.Answer = append(msg.Answer, &dns.SOA{
+				Hdr:     dns.RR_Header{Name: q.Name, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 60},
+				Ns:      apexFQDN,
+				Mbox:    "hostmaster." + apexFQDN,
+				Serial:  soaSerial,
+				Refresh: soaRefresh,
+				Retry:   soaRetry,
+				Expire:  soaExpire,
+				Minttl:  soaMinttl,
+			})
+			return msg
+		case dns.TypeNS:
+			if len(h.serverNS) > 0 {
+				for _, ns := range h.serverNS {
+					target := ns
+					if !strings.HasSuffix(target, ".") {
+						target = dns.Fqdn(ns)
+					}
+					msg.Answer = append(msg.Answer, &dns.NS{
+						Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 60},
+						Ns:  target,
+					})
+				}
+				return msg
+			}
+		case dns.TypeA:
+			for _, ip := range h.serverIPs {
+				if ip4 := ip.To4(); ip4 != nil {
+					msg.Answer = append(msg.Answer, &dns.A{
+						Hdr: dns.RR_Header{Name: q.Name, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
+						A:   ip4,
+					})
+				}
+			}
+			if len(msg.Answer) > 0 {
+				return msg
+			}
+		case dns.TypeAAAA:
+			for _, ip := range h.serverIPs {
+				if ip.To4() == nil && len(ip) == 16 {
+					msg.Answer = append(msg.Answer, &dns.AAAA{
+						Hdr:  dns.RR_Header{Name: q.Name, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 60},
+						AAAA: ip,
+					})
+				}
+			}
+			if len(msg.Answer) > 0 {
+				return msg
+			}
 		}
 	}
 
