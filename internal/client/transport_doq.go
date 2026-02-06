@@ -109,7 +109,7 @@ func newDoQTransport(cfg Config) (Transport, error) {
 	}
 	port := cfg.Port
 	if port <= 0 {
-		port = 8853
+		port = 853
 	}
 	addr, err := Resolve(cfg.DNSServer, port, cfg.ForceIPv4, cfg.ForceIPv6)
 	if err != nil {

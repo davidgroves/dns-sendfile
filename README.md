@@ -9,7 +9,7 @@ This tool can obviously be used for evil, but many other such tools already exis
 This code is Alpha Quality. It has features that are KNOWN NOT TO WORK RELIABLY.
 
 - Only UDP transport is reasonably tested.
-- TCP / DOH / DOT and DOQ all have bugs and may not work.
+- TCP / DOH / DOT and DOQ all have bugs and may not work and need inconsitency in setting --port flags or urls.
 
 ## Modes
 
@@ -120,45 +120,6 @@ Optional: `--acme-account-key /path/to/account.key` to persist the ACME account 
 
 **Renewal**: Re-run the same `--obtain-cert` command periodically (e.g. every 60 days via cron or a systemd timer). It overwrites the cert and key files; restart the server to load the new cert.
 
-**Server**:
-
-```bash
-mkdir /tmp/out
-# Requires setcap or to be run as root.
-./dns-sendfile --server --outdir /tmp/out --port 53
-# Doesnt require privileges.
-./dns-sendfile --server --outdir /tmp/out --port 12345
-```
-
-**Client** (UDP, explicit DNS server):
-
-```bash
-./dns-sendfile --dns-server 127.0.0.1 --domain test.local --file /path/to/file --port 12345
-```
-
-**Client** (DoT, DNS over TLS):
-
-```bash
-./dns-sendfile --transport dot --dns-server 127.0.0.1 --domain test.local --file /path/to/file --port 853 --insecure
-```
-
-**Client** (DoH, DNS over HTTPS):
-
-```bash
-./dns-sendfile --transport doh --doh-url https://doh.example.com/dns-query --domain test.local --file /path/to/file
-```
-
-**Client** (DoQ, DNS over QUIC):
-
-```bash
-./dns-sendfile --transport doq --dns-server 127.0.0.1 --domain test.local --file /path/to/file --port 8853 --insecure
-```
-
-**Client** (using system resolver):
-
-```bash
-./dns-sendfile --domain test.local --file /path/to/file
-```
 
 ## Full Setup Walkthrough.
 
@@ -166,7 +127,7 @@ On a Linux server running arm64 hardware.
 
 1. Setup DNS as needed.
 
-In my case, I had exfil.fibrecat.org as a subdomain, pointed at my server. I had this in my fibrecat.org zonefile.
+In my case, I had exfil-zone.fibrecat.org as a subdomain, pointed at my server. I had this in my fibrecat.org zonefile.
 
 ```
 exfil-zone.fibrecat.org.                NS      exfilserver.fibrecat.org.
@@ -210,13 +171,15 @@ time=2026-02-06T16:57:31.437Z level=INFO msg="ACME HTTP-01 challenge accepted fo
 time=2026-02-06T16:57:35.232Z level=INFO msg="Certificate written to tls.crt and tls.key"
 ```
 
+Certs need renewal manually at present. Do this again.
+
 6. Run in DoU only mode, with a running webserver.
 
 ```
-./dns-sendfile-linux-arm64 --server --domain exfil.fibrecat.org --outdir outdir --webport 12345 --tls-cert tls.crt --tls-key tls.key --loglevel debug
+./dns-sendfile-linux-arm64 --server --domain exfil-zone.fibrecat.org --outdir outdir --webport 12345 --tls-cert tls.crt --tls-key tls.key --loglevel debug
 ```
 
-7. Run a client, and send a test file.
+7. Run a client on another system and send a test file.
 
 ```
 cat > testfile.txt <<EOF
@@ -227,7 +190,7 @@ So we know it will take multiple packets in order to send.
 Now, lets do it.
 EOF
 
-$ ./dns-sendfile --domain exfil.fibrecat.org --file testfile.txt --fileid testfile --transport udp --loglevel debug
+$ ./dns-sendfile --domain exfil-zone.fibrecat.org --file testfile.txt --fileid testfile --transport udp --loglevel debug
 time=2026-02-06T17:14:51.387Z level=INFO msg="using system resolver"
 time=2026-02-06T17:14:51.388Z level=INFO msg="file transfer fileid=testfile file=testfile.txt"
 time=2026-02-06T17:14:51.788Z level=DEBUG msg="sent shard seqno=1"

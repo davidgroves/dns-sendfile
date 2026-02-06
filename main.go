@@ -92,7 +92,7 @@ func (s *serverNSList) Set(str string) error {
 var (
 	bothFlags   = []string{"domain", "port", "loglevel", "version"}
 	clientFlags = []string{"transport", "dns-server", "doh-url", "ip4", "ip6", "insecure", "file", "fileid", "min-delay", "max-delay", "redundancy", "labels"}
-	serverFlags = []string{"server", "outdir", "bindaddr", "server-ip", "server-ns", "serve-dot", "serve-doh", "serve-doq", "dot-port", "doh-port", "doq-port", "webport", "tls-cert", "tls-key", "obtain-cert", "acme-domain", "acme-account-key", "acme-url", "acme-port"}
+	serverFlags = []string{"server", "outdir", "bindaddr", "server-ip", "server-ns", "serve-udp", "serve-tcp", "serve-dot", "serve-doh", "serve-doq", "dot-port", "doh-port", "doq-port", "webport", "tls-cert", "tls-key", "obtain-cert", "acme-domain", "acme-account-key", "acme-url", "acme-port"}
 )
 
 func printFlagsByNames(w io.Writer, names []string) {
@@ -127,19 +127,21 @@ func printSectionedHelp() {
 func main() {
 	serverMode := flag.Bool("server", false, "run as DNS server (receive files)")
 	outdir := flag.String("outdir", ".", "server: directory to write received files")
-	port := flag.Int("port", 53, "server: port to listen on; client: DNS server port")
+	port := flag.Int("port", 0, "server: port to listen on (default 53); client: DNS server port (default: 53 udp/tcp, 853 dot/doq, 443 doh)")
 	bindAddrsFlag := bindAddrs(nil)
 	flag.Var(&bindAddrsFlag, "bindaddr", "server: address to bind to (can be repeated); 0.0.0.0 or :: for all; default: all interfaces")
 	serverIPsFlag := serverIPs(nil)
 	flag.Var(&serverIPsFlag, "server-ip", "server: A or AAAA for zone apex (repeatable); makes the domain functional")
 	serverNSFlag := serverNSList(nil)
 	flag.Var(&serverNSFlag, "server-ns", "server: NS hostname for zone apex, same as parent (repeatable)")
+	serveUDP := flag.Bool("serve-udp", false, "server: serve DNS over UDP on port")
+	serveTCP := flag.Bool("serve-tcp", false, "server: serve DNS over TCP on port")
 	serveDoT := flag.Bool("serve-dot", false, "server: also serve DNS over TLS on --dot-port")
 	serveDoH := flag.Bool("serve-doh", false, "server: also serve DNS over HTTPS on --doh-port")
 	serveDoQ := flag.Bool("serve-doq", false, "server: also serve DNS over QUIC on --doq-port")
 	dotPort := flag.Int("dot-port", 853, "server: DoT listen port")
-	dohPort := flag.Int("doh-port", 8443, "server: DoH listen port")
-	doqPort := flag.Int("doq-port", 8853, "server: DoQ listen port")
+	dohPort := flag.Int("doh-port", 443, "server: DoH listen port")
+	doqPort := flag.Int("doq-port", 853, "server: DoQ listen port")
 	webport := flag.Int("webport", 0, "server: port for HTTPS file browser (optional); uses --tls-cert/--tls-key")
 	tlsCert := flag.String("tls-cert", "", "server: TLS certificate file (for DoT/DoH/DoQ); obtain-cert: output path")
 	tlsKey := flag.String("tls-key", "", "server: TLS key file (for DoT/DoH/DoQ); obtain-cert: output path")
@@ -231,13 +233,24 @@ func main() {
 			fmt.Fprintf(os.Stderr, "server: --serve-dot, --serve-doq, and --webport require --tls-cert and --tls-key\n")
 			os.Exit(1)
 		}
+		serveUDPVal := *serveUDP
+		serveTCPVal := *serveTCP
+		if !serveUDPVal && !serveTCPVal {
+			serveUDPVal = true // default: UDP only
+		}
+		serverPort := *port
+		if serverPort <= 0 {
+			serverPort = 53
+		}
 		cfg := server.Config{
 			Outdir:    *outdir,
-			Port:      *port,
+			Port:      serverPort,
 			Domain:    *domain,
 			BindAddrs: []string(bindAddrsFlag),
 			ServerIPs: []net.IP(serverIPsFlag),
 			ServerNS:  []string(serverNSFlag),
+			ServeUDP:  serveUDPVal,
+			ServeTCP:  serveTCPVal,
 			ServeDoT:  *serveDoT,
 			DotPort:   *dotPort,
 			ServeDoH:  *serveDoH,

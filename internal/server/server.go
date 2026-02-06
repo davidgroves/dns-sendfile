@@ -17,15 +17,41 @@ type Config struct {
 	BindAddrs []string
 	ServerIPs []net.IP // A/AAAA for zone apex (repeatable --server-ip)
 	ServerNS  []string // NS hostnames for zone apex, same as parent (repeatable --server-ns)
+	ServeUDP  bool     // serve plain DNS over UDP on port (default when no -serve-* given)
+	ServeTCP  bool     // serve plain DNS over TCP on port
 	ServeDoT  bool
 	DotPort   int // default 853
 	ServeDoH  bool
-	DohPort   int // default 8443
+	DohPort   int // default 443
 	ServeDoQ  bool
-	DoqPort   int // default 8853
+	DoqPort   int // default 853
 	WebPort   int // 0 = disabled; HTTPS file browser using TLSCert/TLSKey
 	TLSCert   string
 	TLSKey    string
+}
+
+func logTransports(serveUDP, serveTCP bool, port int, addr, domain, outdir string) {
+	var transports []string
+	if serveUDP {
+		transports = append(transports, "UDP")
+	}
+	if serveTCP {
+		transports = append(transports, "TCP")
+	}
+	trans := transports[0]
+	for i := 1; i < len(transports); i++ {
+		trans += " and " + transports[i]
+	}
+	if addr != "" {
+		logging.Infof("Listening on %s %s port %d", trans, addr, port)
+	} else {
+		logging.Infof("Listening on %s port %d", trans, port)
+	}
+	if domain != "" {
+		logging.Infof("outdir=%s domain=%s", outdir, domain)
+	} else {
+		logging.Infof("outdir=%s", outdir)
+	}
 }
 
 // Run starts the DNS server on UDP and TCP on port; writes received files to outdir.
@@ -37,6 +63,8 @@ func Run(outdir string, port int, domain string, bindAddrs []string) error {
 		Port:      port,
 		Domain:    domain,
 		BindAddrs: bindAddrs,
+		ServeUDP:  true,
+		ServeTCP:  true,
 	})
 }
 
@@ -64,7 +92,7 @@ func RunWithConfig(cfg Config) error {
 	if cfg.ServeDoH {
 		dohPort := cfg.DohPort
 		if dohPort <= 0 {
-			dohPort = 8443
+			dohPort = 443
 		}
 		go func() {
 			if err := ServeDoH(handler, dohPort, cfg.TLSCert, cfg.TLSKey); err != nil {
@@ -75,7 +103,7 @@ func RunWithConfig(cfg Config) error {
 	if cfg.ServeDoQ && cfg.TLSCert != "" && cfg.TLSKey != "" {
 		doqPort := cfg.DoqPort
 		if doqPort <= 0 {
-			doqPort = 8853
+			doqPort = 853
 		}
 		go func() {
 			if err := ServeDoQ(handler, doqPort, cfg.TLSCert, cfg.TLSKey); err != nil {
@@ -92,26 +120,42 @@ func RunWithConfig(cfg Config) error {
 	}
 
 	if len(bindAddrs) == 0 {
-		udpConn, err := net.ListenUDP("udp", &net.UDPAddr{Port: port})
-		if err != nil {
-			return fmt.Errorf("udp listen: %w", err)
+		// Single-address path: create only the sockets for enabled transports.
+		if !cfg.ServeUDP && !cfg.ServeTCP {
+			return fmt.Errorf("server: at least one of -serve-udp or -serve-tcp required")
 		}
-		defer udpConn.Close()
-		tcpListener, err := net.ListenTCP("tcp", &net.TCPAddr{Port: port})
-		if err != nil {
-			return fmt.Errorf("tcp listen: %w", err)
+		var udpConn *net.UDPConn
+		var tcpListener *net.TCPListener
+		if cfg.ServeUDP {
+			var err error
+			udpConn, err = net.ListenUDP("udp", &net.UDPAddr{Port: port})
+			if err != nil {
+				return fmt.Errorf("udp listen: %w", err)
+			}
+			defer udpConn.Close()
 		}
-		defer tcpListener.Close()
-
-		if domain != "" {
-			logging.Infof("DNS server listening on UDP and TCP port %d outdir=%s domain=%s", port, outdir, domain)
-		} else {
-			logging.Infof("DNS server listening on UDP and TCP port %d outdir=%s", port, outdir)
+		if cfg.ServeTCP {
+			var err error
+			tcpListener, err = net.ListenTCP("tcp", &net.TCPAddr{Port: port})
+			if err != nil {
+				return fmt.Errorf("tcp listen: %w", err)
+			}
+			defer tcpListener.Close()
 		}
-		return dns.ActivateAndServe(tcpListener, udpConn, handler)
+		logTransports(cfg.ServeUDP, cfg.ServeTCP, port, "", domain, outdir)
+		if cfg.ServeTCP {
+			go func() { _ = dns.ActivateAndServe(tcpListener, nil, handler) }()
+		}
+		if cfg.ServeUDP {
+			return dns.ActivateAndServe(nil, udpConn, handler)
+		}
+		return dns.ActivateAndServe(tcpListener, nil, handler)
 	}
 
-	// Listen on each bind address; start one ActivateAndServe goroutine per address.
+	// Listen on each bind address; start one goroutine per enabled transport per address.
+	if !cfg.ServeUDP && !cfg.ServeTCP {
+		return fmt.Errorf("server: at least one of -serve-udp or -serve-tcp required")
+	}
 	var closers []func()
 	defer func() {
 		for _, closeFn := range closers {
@@ -119,37 +163,34 @@ func RunWithConfig(cfg Config) error {
 		}
 	}()
 	for _, addr := range bindAddrs {
-		udpAddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(addr, portStr))
-		if err != nil {
-			return fmt.Errorf("resolve udp %s:%s: %w", addr, portStr, err)
+		if cfg.ServeUDP {
+			udpAddr, err := net.ResolveUDPAddr("udp", net.JoinHostPort(addr, portStr))
+			if err != nil {
+				return fmt.Errorf("resolve udp %s:%s: %w", addr, portStr, err)
+			}
+			udpConn, err := net.ListenUDP("udp", udpAddr)
+			if err != nil {
+				return fmt.Errorf("udp listen %s: %w", addr, err)
+			}
+			uc := udpConn
+			closers = append(closers, func() { uc.Close() })
+			udpC := udpConn
+			go func() { _ = dns.ActivateAndServe(nil, udpC, handler) }()
 		}
-		tcpAddr, err := net.ResolveTCPAddr("tcp", net.JoinHostPort(addr, portStr))
-		if err != nil {
-			return fmt.Errorf("resolve tcp %s:%s: %w", addr, portStr, err)
+		if cfg.ServeTCP {
+			tcpAddr, err := net.ResolveTCPAddr("tcp", net.JoinHostPort(addr, portStr))
+			if err != nil {
+				return fmt.Errorf("resolve tcp %s:%s: %w", addr, portStr, err)
+			}
+			tcpListener, err := net.ListenTCP("tcp", tcpAddr)
+			if err != nil {
+				return fmt.Errorf("tcp listen %s: %w", addr, err)
+			}
+			tl := tcpListener
+			closers = append(closers, func() { tl.Close() })
+			go func() { _ = dns.ActivateAndServe(tl, nil, handler) }()
 		}
-		udpConn, err := net.ListenUDP("udp", udpAddr)
-		if err != nil {
-			return fmt.Errorf("udp listen %s: %w", addr, err)
-		}
-		uc := udpConn
-		closers = append(closers, func() { uc.Close() })
-		tcpListener, err := net.ListenTCP("tcp", tcpAddr)
-		if err != nil {
-			return fmt.Errorf("tcp listen %s: %w", addr, err)
-		}
-		tl := tcpListener
-		closers = append(closers, func() { tl.Close() })
-
-		if domain != "" {
-			logging.Infof("DNS server listening on %s port %d outdir=%s domain=%s", addr, port, outdir, domain)
-		} else {
-			logging.Infof("DNS server listening on %s port %d outdir=%s", addr, port, outdir)
-		}
-		tcpL := tcpListener
-		udpC := udpConn
-		go func() {
-			_ = dns.ActivateAndServe(tcpL, udpC, handler)
-		}()
+		logTransports(cfg.ServeUDP, cfg.ServeTCP, port, addr, domain, outdir)
 	}
 	closers = nil // do not close on return; we block below
 	select {}
