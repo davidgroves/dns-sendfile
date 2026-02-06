@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -88,6 +89,41 @@ func (s *serverNSList) Set(str string) error {
 	return nil
 }
 
+var (
+	bothFlags   = []string{"domain", "port", "loglevel", "version"}
+	clientFlags = []string{"transport", "dns-server", "doh-url", "ip4", "ip6", "insecure", "file", "fileid", "min-delay", "max-delay", "redundancy", "labels"}
+	serverFlags = []string{"server", "outdir", "bindaddr", "server-ip", "server-ns", "serve-dot", "serve-doh", "serve-doq", "dot-port", "doh-port", "doq-port", "webport", "tls-cert", "tls-key", "obtain-cert", "acme-domain", "acme-account-key", "acme-url", "acme-port"}
+)
+
+func printFlagsByNames(w io.Writer, names []string) {
+	for _, name := range names {
+		f := flag.Lookup(name)
+		if f == nil {
+			continue
+		}
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
+			fmt.Fprintf(w, "  -%s\n    \t%s\n", name, f.Usage)
+		} else {
+			def := ""
+			if f.DefValue != "" {
+				def = fmt.Sprintf(" (default %q)", f.DefValue)
+			}
+			fmt.Fprintf(w, "  -%s value\n    \t%s%s\n", name, f.Usage, def)
+		}
+	}
+}
+
+func printSectionedHelp() {
+	prog := filepath.Base(os.Args[0])
+	fmt.Fprintf(os.Stderr, "Usage of %s:\n\n", prog)
+	fmt.Fprintf(os.Stderr, "Flags (both client and server):\n")
+	printFlagsByNames(os.Stderr, bothFlags)
+	fmt.Fprintf(os.Stderr, "\nClient-only flags:\n")
+	printFlagsByNames(os.Stderr, clientFlags)
+	fmt.Fprintf(os.Stderr, "\nServer-only flags:\n")
+	printFlagsByNames(os.Stderr, serverFlags)
+}
+
 func main() {
 	serverMode := flag.Bool("server", false, "run as DNS server (receive files)")
 	outdir := flag.String("outdir", ".", "server: directory to write received files")
@@ -130,6 +166,16 @@ func main() {
 	redundancy := flag.Int("redundancy", 2, "client: FEC parity chunks (K)")
 	labels := flag.Int("labels", 1, "client: Base32 payload labels per query")
 
+	flag.Usage = func() {
+		fmt.Fprintf(os.Stderr, "Run '%s -h' for usage.\n", filepath.Base(os.Args[0]))
+		os.Exit(2)
+	}
+	for _, arg := range os.Args[1:] {
+		if arg == "-h" || arg == "--help" {
+			printSectionedHelp()
+			os.Exit(0)
+		}
+	}
 	flag.Parse()
 
 	if *showVersion {
@@ -147,7 +193,6 @@ func main() {
 	if *obtainCert {
 		if *acmeDomain == "" || *tlsCert == "" || *tlsKey == "" {
 			fmt.Fprintf(os.Stderr, "obtain-cert requires: --acme-domain, --tls-cert, --tls-key\n")
-			flag.Usage()
 			os.Exit(1)
 		}
 		parts := strings.Split(*acmeDomain, ",")
@@ -180,12 +225,10 @@ func main() {
 	if *serverMode {
 		if *domain == "" {
 			fmt.Fprintf(os.Stderr, "server requires --domain\n")
-			flag.Usage()
 			os.Exit(1)
 		}
 		if (*serveDoT || *serveDoQ || *webport > 0) && (*tlsCert == "" || *tlsKey == "") {
 			fmt.Fprintf(os.Stderr, "server: --serve-dot, --serve-doq, and --webport require --tls-cert and --tls-key\n")
-			flag.Usage()
 			os.Exit(1)
 		}
 		cfg := server.Config{
@@ -215,7 +258,6 @@ func main() {
 	// Client mode
 	if *domain == "" || *file == "" {
 		fmt.Fprintf(os.Stderr, "client requires: --domain, --file\n")
-		flag.Usage()
 		os.Exit(1)
 	}
 	trKind := client.TransportKind(*transport)

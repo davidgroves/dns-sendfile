@@ -2,6 +2,15 @@
 
 DNS exfiltration tool: send files over DNS queries (client) and receive them on a DNS server. Uses Base32-encoded labels, FEC (Reed-Solomon), and optional delay for testing DNS exfiltration on test platforms.
 
+This tool can obviously be used for evil, but many other such tools already exist, both as open source projects and as private tools.
+
+## ALPHA QUALITY.
+
+This code is Alpha Quality. It has features that are KNOWN NOT TO WORK RELIABLY.
+
+- Only UDP transport is reasonably tested.
+- TCP / DOH / DOT and DOQ all have bugs and may not work.
+
 ## Modes
 
 - **Server** (`--server`): Run as a DNS server on UDP/53 and TCP/53 (or `--port`). Receives exfil streams from query names and writes reassembled files to `--outdir`.
@@ -160,10 +169,14 @@ On a Linux server running arm64 hardware.
 In my case, I had exfil.fibrecat.org as a subdomain, pointed at my server. I had this in my fibrecat.org zonefile.
 
 ```
-exil.fibrecat.org.  IN NS   mars.fibrecat.org.
+exfil-zone.fibrecat.org.                NS      exfilserver.fibrecat.org.
+exfil-server.fibrecat.org.              A       46.224.208.210
+                                        AAAA    2a01:4f8:1c19:fb13::1
 ```
 
-2. Obtain the correct release binary from [github releases page](https://github.com/davidgroves/dns-sendfile/releases)
+2. Obtain the correct release binary for your platform from [github releases page](https://github.com/davidgroves/dns-sendfile/releases)
+
+(or compile from source if you want to verify what the code does)
 
 3. Uncompress the binary
 
@@ -172,6 +185,8 @@ tar xvzf <filename>
 ```
 
 4. Set the binary to allow it to bind to privileged ports
+
+Linux only.
 
 ```
 sudo setcap cap_net_bind_service=+ep ./dns-sendfile-linux-arm64 
@@ -225,11 +240,5 @@ time=2026-02-06T17:14:53.400Z level=DEBUG msg="sent shard seqno=7"
 time=2026-02-06T17:14:53.611Z level=INFO msg="transfer complete fileid=testfile size=169"
 ```
 
-8. Test by visiting the built in test webserver, in my case at [https://dns-sendfile.fibrecat.org:12345]
+8. Test by visiting the built in test webserver, in my case at [https://exfil-server.fibrecat.org:12345]
 
-
-
-
-## License
-
-See repository.
